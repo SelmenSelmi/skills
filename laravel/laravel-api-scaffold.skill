@@ -309,7 +309,7 @@ class {Resource}Collection extends ResourceCollection
 }
 ```
 
-###  8. Controller — `app/Http/Controllers/Api/{Resource}Controller.php`
+###  8. Controller —  `app/Http/Controllers/Api/{Resource}Controller.php`
 
 Controllers are intentionally thin. They only: validate input (via Form Requests), call the service,
 and return an API Resource. No business logic lives here.

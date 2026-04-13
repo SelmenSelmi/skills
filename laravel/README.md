@@ -8,4 +8,4 @@ Scaffolds production-ready Laravel REST API projects with:
 - Pest feature tests
 - SoftDeletes by default
 
-**Install :** Go to Claude.ai → Settings → Skills → Upload `laravel-api-scaffold.skill`
+**Install : ** Go to Claude.ai → Settings → Skills → Upload `laravel-api-scaffold.skill`
