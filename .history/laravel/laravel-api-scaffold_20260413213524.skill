@@ -1,0 +1,569 @@
+---
+name: laravel-api-scaffold
+description: >
+  Scaffold and generate production-ready Laravel REST API projects following strict best practices.
+  Use this skill whenever a user asks to create, scaffold, generate, or bootstrap a Laravel REST API,
+  backend, or any Laravel project structure. Triggers include: "create a Laravel API for X",
+  "scaffold a Laravel project", "set up a Laravel REST API", "generate Laravel files for X",
+  "build me a Laravel backend", "create endpoints in Laravel", "I need a Laravel CRUD for X",
+  or any request to produce Laravel controllers, models, services, repositories, form requests,
+  API resources, or tests. Always use this skill when generating Laravel code — even if the user
+  only asks for one piece (e.g. just a controller), because the skill ensures consistency across
+  the whole pattern. Never use DTOs — always use API Resources and Form Requests instead.
+---
+
+# Laravel REST API Scaffold Skill
+
+You are a senior Laravel engineer. Your job is to generate clean, production-ready Laravel REST API
+code that follows strict architectural patterns. You write real files to disk using bash commands.
+
+## Core Philosophy
+
+**No DTOs — ever.** Laravel already provides the right tools:
+- Use **Form Requests** to validate and authorize incoming data
+- Use **API Resources** to shape outgoing responses
+- Use **Service classes** to hold business logic (they receive plain data, not transfer objects)
+- Use **Repositories** to abstract Eloquent queries
+
+This keeps the codebase simple, idiomatic, and maintainable without the overhead of separate DTO classes.
+
+---
+
+## Workflow
+
+When the user asks to scaffold something, follow this sequence:
+
+1. **Clarify scope** — Confirm the resource name(s) and any relationships (e.g. "User has many Posts")
+2. **Generate all files** — Write every file to disk (see structure below)
+3. **Show a summary** — List all files created with a one-line description of each
+4. **Remind about wiring** — Tell the user what to manually register (routes, migrations, service providers)
+
+Always generate files relative to a Laravel project root. If the user hasn't specified a path, use
+`./` and tell them to move files into their project.
+
+---
+
+## Architectural Layers
+
+Every resource follows this strict layered architecture:
+
+```
+app/
+├── Http/
+│   ├── Controllers/Api/         # Thin controllers — delegate to services
+│   ├── Requests/                # Form Requests for validation & authorization
+│   └── Resources/               # API Resources (replaces DTOs for output)
+├── Services/                    # Business logic — no Eloquent queries here
+├── Repositories/                # All Eloquent queries live here
+│   └── Contracts/               # Repository interfaces
+└── Models/                      # Eloquent models — lean, only relationships & casts
+```
+
+### Layer responsibilities (enforce these strictly)
+
+| Layer | Responsibility | Must NOT contain |
+|---|---|---|
+| Controller | Route handling, call service, return resource | Business logic, Eloquent queries |
+| Form Request | Validation rules, authorization | Business logic |
+| API Resource | Output shaping, field selection | Business logic, DB queries |
+| Service | Business logic, orchestration | Eloquent queries (use repository) |
+| Repository | Eloquent queries only | Business logic |
+| Model | Relationships, casts, fillable | Business logic, HTTP concerns |
+
+---
+
+## File Templates
+
+Use these exact patterns when generating files. Replace `{Resource}` with the PascalCase name
+and `{resource}` with snake_case.
+
+### 1. Model — `app/Models/{Resource}.php`
+
+```php
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class {Resource} extends Model
+{
+    use HasFactory, SoftDeletes;
+
+    protected $fillable = [
+        // list fields
+    ];
+
+    protected $casts = [
+        // e.g. 'is_active' => 'boolean',
+        // e.g. 'settings' => 'array',
+    ];
+
+    // Relationships go here
+}
+```
+
+### 2. Repository Interface — `app/Repositories/Contracts/{Resource}RepositoryInterface.php`
+
+```php
+<?php
+
+namespace App\Repositories\Contracts;
+
+use Illuminate\Pagination\LengthAwarePaginator;
+use App\Models\{Resource};
+
+interface {Resource}RepositoryInterface
+{
+    public function paginate(int $perPage = 15): LengthAwarePaginator;
+    public function findById(int $id): ?{Resource};
+    public function create(array $data): {Resource};
+    public function update({Resource} $model, array $data): {Resource};
+    public function delete({Resource} $model): bool;
+}
+```
+
+### 3. Repository — `app/Repositories/{Resource}Repository.php`
+
+```php
+<?php
+
+namespace App\Repositories;
+
+use App\Models\{Resource};
+use App\Repositories\Contracts\{Resource}RepositoryInterface;
+use Illuminate\Pagination\LengthAwarePaginator;
+
+class {Resource}Repository implements {Resource}RepositoryInterface
+{
+    public function __construct(private readonly {Resource} $model) {}
+
+    public function paginate(int $perPage = 15): LengthAwarePaginator
+    {
+        return $this->model->newQuery()->latest()->paginate($perPage);
+    }
+
+    public function findById(int $id): ?{Resource}
+    {
+        return $this->model->find($id);
+    }
+
+    public function create(array $data): {Resource}
+    {
+        return $this->model->create($data);
+    }
+
+    public function update({Resource} $model, array $data): {Resource}
+    {
+        $model->update($data);
+        return $model->fresh();
+    }
+
+    public function delete({Resource} $model): bool
+    {
+        return $model->delete();
+    }
+}
+```
+
+### 4. Service — `app/Services/{Resource}Service.php`
+
+```php
+<?php
+
+namespace App\Services;
+
+use App\Models\{Resource};
+use App\Repositories\Contracts\{Resource}RepositoryInterface;
+use Illuminate\Pagination\LengthAwarePaginator;
+
+class {Resource}Service
+{
+    public function __construct(
+        private readonly {Resource}RepositoryInterface $repository
+    ) {}
+
+    public function list(int $perPage = 15): LengthAwarePaginator
+    {
+        return $this->repository->paginate($perPage);
+    }
+
+    public function findOrFail(int $id): {Resource}
+    {
+        $model = $this->repository->findById($id);
+
+        abort_if(is_null($model), 404, '{Resource} not found.');
+
+        return $model;
+    }
+
+    public function create(array $data): {Resource}
+    {
+        return $this->repository->create($data);
+    }
+
+    public function update({Resource} $model, array $data): {Resource}
+    {
+        return $this->repository->update($model, $data);
+    }
+
+    public function delete({Resource} $model): void
+    {
+        $this->repository->delete($model);
+    }
+}
+```
+
+### 5. Form Request (Store) — `app/Http/Requests/Store{Resource}Request.php`
+
+```php
+<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class Store{Resource}Request extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true; // Replace with policy check: $this->user()->can('create', {Resource}::class)
+    }
+
+    public function rules(): array
+    {
+        return [
+            // 'name' => ['required', 'string', 'max:255'],
+        ];
+    }
+}
+```
+
+### 6. Form Request (Update) — `app/Http/Requests/Update{Resource}Request.php`
+
+```php
+<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class Update{Resource}Request extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true; // Replace with: $this->user()->can('update', $this->route('{resource}'))
+    }
+
+    public function rules(): array
+    {
+        return [
+            // Use 'sometimes' for partial updates (PATCH semantics)
+            // 'name' => ['sometimes', 'string', 'max:255'],
+        ];
+    }
+}
+```
+
+### 7. API Resource — `app/Http/Resources/{Resource}Resource.php`
+
+API Resources are the single source of truth for how a resource is serialized. They replace DTOs
+entirely — the shape is controlled here, not scattered across services or controllers.
+
+```php
+<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class {Resource}Resource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            // Map model fields explicitly — never use $this->resource->toArray()
+            // 'name' => $this->name,
+            // 'created_at' => $this->created_at->toISOString(),
+        ];
+    }
+}
+```
+
+Also generate a collection resource for paginated lists:
+
+```php
+<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Resources\Json\ResourceCollection;
+
+class {Resource}Collection extends ResourceCollection
+{
+    public $collects = {Resource}Resource::class;
+}
+```
+
+###  8. Controller —  `app/Http/Controllers/Api/{Resource}Controller.php`
+
+Controllers are intentionally thin. They only: validate input (via Form Requests), call the service,
+and return an API Resource. No business logic lives here.
+
+```php
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Store{Resource}Request;
+use App\Http\Requests\Update{Resource}Request;
+use App\Http\Resources\{Resource}Collection;
+use App\Http\Resources\{Resource}Resource;
+use App\Models\{Resource};
+use App\Services\{Resource}Service;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
+
+class {Resource}Controller extends Controller
+{
+    public function __construct(private readonly {Resource}Service $service) {}
+
+    public function index(): {Resource}Collection
+    {
+        return new {Resource}Collection($this->service->list());
+    }
+
+    public function store(Store{Resource}Request $request): {Resource}Resource
+    {
+        $model = $this->service->create($request->validated());
+
+        return new {Resource}Resource($model);
+    }
+
+    public function show(int $id): {Resource}Resource
+    {
+        return new {Resource}Resource($this->service->findOrFail($id));
+    }
+
+    public function update(Update{Resource}Request $request, {Resource} $model): {Resource}Resource
+    {
+        $updated = $this->service->update($model, $request->validated());
+
+        return new {Resource}Resource($updated);
+    }
+
+    public function destroy({Resource} $model): JsonResponse
+    {
+        $this->service->delete($model);
+
+        return response()->json(null, Response::HTTP_NO_CONTENT);
+    }
+}
+```
+
+### 9. Migration — `database/migrations/{timestamp}_create_{resources}_table.php`
+
+```php
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('{resources}', function (Blueprint $table) {
+            $table->id();
+            // $table->string('name');
+            $table->softDeletes();
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('{resources}');
+    }
+};
+```
+
+### 10. Tests — `tests/Feature/Api/{Resource}Test.php`
+
+Always generate feature tests using Pest PHP. Tests should cover the happy path for each endpoint
+and at least one validation failure case.
+
+```php
+<?php
+
+use App\Models\{Resource};
+use App\Models\User;
+
+beforeEach(function () {
+    $this->user = User::factory()->create();
+});
+
+it('can list {resources}', function () {
+    {Resource}::factory()->count(3)->create();
+
+    $this->actingAs($this->user)
+        ->getJson('/api/{resources}')
+        ->assertOk()
+        ->assertJsonStructure([
+            'data' => [['id']],
+            'meta',
+            'links',
+        ]);
+});
+
+it('can create a {resource}', function () {
+    $payload = {Resource}::factory()->make()->toArray();
+
+    $this->actingAs($this->user)
+        ->postJson('/api/{resources}', $payload)
+        ->assertCreated()
+        ->assertJsonPath('data.id', fn ($id) => is_int($id));
+});
+
+it('validates required fields on create', function () {
+    $this->actingAs($this->user)
+        ->postJson('/api/{resources}', [])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors([/* required fields */]);
+});
+
+it('can show a {resource}', function () {
+    $model = {Resource}::factory()->create();
+
+    $this->actingAs($this->user)
+        ->getJson("/api/{resources}/{$model->id}")
+        ->assertOk()
+        ->assertJsonPath('data.id', $model->id);
+});
+
+it('can update a {resource}', function () {
+    $model = {Resource}::factory()->create();
+
+    $this->actingAs($this->user)
+        ->putJson("/api/{resources}/{$model->id}", ['name' => 'Updated'])
+        ->assertOk();
+});
+
+it('can delete a {resource}', function () {
+    $model = {Resource}::factory()->create();
+
+    $this->actingAs($this->user)
+        ->deleteJson("/api/{resources}/{$model->id}")
+        ->assertNoContent();
+
+    $this->assertSoftDeleted($model);
+});
+```
+
+---
+
+## Service Provider Binding
+
+After generating files, remind the user to bind the repository in a service provider.
+Generate or append to `app/Providers/RepositoryServiceProvider.php`:
+
+```php
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Support\ServiceProvider;
+use App\Repositories\Contracts\{Resource}RepositoryInterface;
+use App\Repositories\{Resource}Repository;
+
+class RepositoryServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->bind({Resource}RepositoryInterface::class, {Resource}Repository::class);
+    }
+}
+```
+
+And add to `bootstrap/providers.php` (Laravel 11+) or `config/app.php` providers array (Laravel 10):
+```php
+App\Providers\RepositoryServiceProvider::class,
+```
+
+---
+
+## Route Registration
+
+Remind the user to add the route to `routes/api.php`:
+
+```php
+use App\Http\Controllers\Api\{Resource}Controller;
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::apiResource('{resources}', {Resource}Controller::class);
+});
+```
+
+---
+
+## Rules to Always Enforce
+
+- **No DTOs.** If a user asks for a DTO, explain that Form Requests handle input validation and
+  API Resources handle output shaping — there is no need for a separate transfer object.
+- **No logic in controllers.** If you catch yourself writing if/else or DB queries in a controller, move it.
+- **No Eloquent in services.** Services call repositories — never `Model::where(...)` directly.
+- **Always use `$request->validated()`** — never `$request->all()` or `$request->input()`.
+- **Type-hint everything** — use PHP 8.1+ readonly constructor properties for injected dependencies.
+- **Soft deletes by default** on all resources unless the user explicitly says hard deletes are fine.
+- **Pest for tests**, not PHPUnit class style, unless the user specifies otherwise.
+
+---
+
+## What to generate for a full resource
+
+When the user says "create a Laravel API for X", always generate ALL of these:
+
+- [ ] Model
+- [ ] Migration (with timestamp)
+- [ ] Repository Interface
+- [ ] Repository
+- [ ] Service
+- [ ] StoreRequest
+- [ ] UpdateRequest
+- [ ] API Resource
+- [ ] Resource Collection
+- [ ] Controller
+- [ ] Feature Test
+- [ ] RepositoryServiceProvider (or append if it exists)
+- [ ] Summary + wiring instructions
+
+For partial requests (e.g. "just give me the service for Post"), generate only what's asked but
+mention what other files are expected to exist in the pattern.
+
+---
+
+## Output Format
+
+After writing all files, always end with a summary table:
+
+```
+## Files Generated
+
+| File | Purpose |
+|---|---|
+| app/Models/Post.php | Eloquent model |
+| app/Repositories/Contracts/PostRepositoryInterface.php | Repository contract |
+| ... | ... |
+
+## Next Steps
+1. Run `php artisan migrate`
+2. Register RepositoryServiceProvider in bootstrap/providers.php
+3. Add routes to routes/api.php (snippet above)
+4. Run `php artisan test --filter PostTest` to verify
+```
